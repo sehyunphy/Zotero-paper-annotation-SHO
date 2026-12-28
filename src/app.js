@@ -722,7 +722,9 @@ var ShoaApp = (function () {
       if (p === 'anthropic') {
         url = 'https://api.anthropic.com/v1/messages';
         Object.assign(headers, { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' });
-        body = { model, max_tokens: maxTokens || 1200, temperature: 0.2, system, messages: [{ role: 'user', content: user }] };
+        // Current Claude models think adaptively: they reject sampling parameters such as temperature,
+        // and thinking counts toward max_tokens, so leave room for it. Low effort keeps the cost down.
+        body = { model, max_tokens: Math.max(maxTokens || 0, 8000), system, messages: [{ role: 'user', content: user }], output_config: { effort: 'low' } };
       } else if (p === 'gemini') {
         url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
         headers['x-goog-api-key'] = key;
@@ -734,9 +736,16 @@ var ShoaApp = (function () {
         body = { model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] };
         if (p === 'openai') body.response_format = { type: 'json_object' };
       }
-      const xhr = await request('POST', url, { headers, body: JSON.stringify(body), responseType: 'json', timeout: 180000 });
-      let data = xhr.response;
-      if (typeof data === 'string') { try { data = JSON.parse(data); } catch (e) { /* keep */ } }
+      const send = () => request('POST', url, { headers, body: JSON.stringify(body), responseType: 'json', timeout: 180000 });
+      const parse = x => { let d = x.response; if (typeof d === 'string') { try { d = JSON.parse(d); } catch (e) { /* keep */ } } return d; };
+      let xhr = await send();
+      let data = parse(xhr);
+      // Older models that don't take an effort setting: retry once without it.
+      if (p === 'anthropic' && xhr.status === 400 && body.output_config && /output_config|effort/i.test(JSON.stringify(data || ''))) {
+        delete body.output_config;
+        xhr = await send();
+        data = parse(xhr);
+      }
       if (xhr.status !== 200) {
         const msg = (data && data.error && (data.error.message || data.error.type)) || ('HTTP ' + xhr.status);
         throw new Error('AI request failed: ' + msg);

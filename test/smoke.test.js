@@ -103,6 +103,9 @@ const Zotero = {
       if (/api\.anthropic\.com/.test(url)) {
         const body = JSON.parse(o.body);
         assert.strictEqual(o.headers['x-api-key'], 'sk-test');
+        assert.ok(!('temperature' in body) && !('top_p' in body) && !('top_k' in body), 'no sampling parameters (Claude 5.6 rejects them)');
+        assert.ok(body.max_tokens >= 8000, 'room for adaptive thinking');
+        if (rejectEffort && body.output_config) { rejectEffort = false; return json(400, { error: { type: 'invalid_request_error', message: 'output_config: Extra inputs are not permitted' } }); }
         if (/Return \{"ok": true\}/.test(body.messages[0].content)) return json(200, { content: [{ type: 'text', text: '{"ok": true}' }] });
         assert.ok(/Bi2212-OP94 samples were grown/.test(body.messages[0].content), 'full text reaches the prompt');
         return json(200, { content: [{ type: 'text', text: '{"pi":"Lanzara (UC Berkeley)","pi_evidence":"supervised the project","materials":["bi2212-op94"],"techniques":["time-resolved ARPES"],"importance":8,"novelty":7,"rigor":8,"reason":"Clean gap dynamics.","one_line":"Gap melts faster than coherence."}' }] });
@@ -117,6 +120,7 @@ const Zotero = {
   getMainWindows: () => [win], getMainWindow: () => win,
   launchURL: u => opened.push(['url', u]), openInViewer: u => opened.push(['viewer', u]),
 };
+let rejectEffort = false;
 const logins = [];
 const Services = {
   prompt: { confirm: () => true, alert: () => {} },
@@ -141,6 +145,7 @@ const shadow = () => doc.getElementById('shoa-panel').shadowRoot;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const until = async (fn, ms = 8000) => { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) throw new Error('timeout'); await wait(20); } };
 let n = 0; const ok = s => { n++; console.log('ok', s); };
+let result9;
 
 (async () => {
   await App.startup({ id: 'paper-annotation-sho@local.invalid', version: '0.1.0', rootURI: 'jar:file:///x.xpi!/' });
@@ -280,6 +285,7 @@ let n = 0; const ok = s => { n++; console.log('ok', s); };
   const sheet = shadow().querySelector('.sheet'); assert.ok(sheet.classList.contains('open'));
   const btn = t => Array.from(sheet.querySelectorAll('button')).find(b => b.textContent === t);
   btn('Test AI connection').click(); await until(() => /Connected to claude-sonnet-5-6/.test(sheet.textContent)); ok('settings: test AI connection');
+  rejectEffort = true; result9 = await I.analyzeAI(items.get(9)); assert.ok(!rejectEffort && I.Store.peek(items.get(9)).ai.importance === 8); ok('retries without effort when a model rejects it');
   sheet.querySelector('textarea').value = 'Kagome CDW'; btn('Save settings').click(); await wait(20); assert.strictEqual(prefs.get('shoa.focus'), 'Kagome CDW'); ok('settings save');
   btn('Close').click();
 
