@@ -128,5 +128,11 @@ t('layout stays in bounds, is deterministic, and respects timeline', () => {
   const w = C.layout(nodes, edges, { width: 900, height: 260, prev, warm: true });
   const drift = w.positions.reduce((s, p, i) => s + Math.hypot(p.x - a.positions[i].x, p.y - a.positions[i].y), 0) / nodes.length;
   assert.ok(drift < 60, 'warm drift ' + drift.toFixed(1));
+  // nothing structural changed and every node is placed: positions come back unchanged, instantly
+  const placed = new Map(w.positions.map((p, i) => [nodes[i].id, p]));
+  const t1 = Date.now(); const again = C.layout(nodes, edges, { width: 900, height: 260, prev: placed });
+  assert.ok(Date.now() - t1 < 20 && again.positions.every((p, i) => p.x === w.positions[i].x && p.y === w.positions[i].y), 'unchanged graph reuses positions');
+  const more = C.layout(nodes, edges.concat([{ s: 0, t: 39 }]), { width: 900, height: 260, prev: placed, warm: true });
+  assert.ok(more.positions.some((p, i) => p.x !== w.positions[i].x || p.y !== w.positions[i].y), 'a new citation link re-runs the layout');
 });
 console.log('\n' + n + ' core tests passed');

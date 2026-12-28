@@ -410,6 +410,8 @@ var ShoaCore = (function () {
    * nodes: [{id, r, year, w?}] (w = label width in px)   edges: [{s, t}] (indices)
    * opt: {width, height, timeline, prev: Map(id → {x, y}), pinned: Set(id), warm}
    */
+  let lastSig = '';
+  let lastUnlinked = 0;
   function layout(nodes, edges, opt) {
     const W = Math.max(200, opt.width || 900);
     const H = Math.max(120, opt.height || 260);
@@ -422,6 +424,12 @@ var ShoaCore = (function () {
     let y1 = Math.max.apply(null, years.length ? years : [2001]);
     if (y1 - y0 < 1) { y0 -= 1; y1 += 1; }
     const xOfYear = y => pad + 40 + ((y - y0) / (y1 - y0)) * (W - 2 * pad - 80);
+    // Same papers, same links, same box, all already placed: keep positions (cheap refresh
+    // while citation counts or AI ratings arrive one by one).
+    const sig = [W, H, opt.timeline ? 1 : 0, nodes.map(d => d.id).join(','), edges.map(e => e.s + '>' + e.t).join(',')].join('|');
+    if (sig === lastSig && n && nodes.every(d => prev.has(d.id))) {
+      return { positions: nodes.map(d => ({ x: prev.get(d.id).x, y: prev.get(d.id).y })), years: { y0, y1, xOfYear }, unlinkedWidth: lastUnlinked };
+    }
     const P = nodes.map(d => {
       const p = prev.get(d.id);
       const rnd = seeded(d.id);
@@ -450,7 +458,7 @@ var ShoaCore = (function () {
     }
     const cx = x0 + (W - x0) / 2;
     const k = Math.sqrt(((W - x0) * H) / Math.max(1, n - (x0 ? iso.length : 0))) * 0.78;
-    let iters = n <= 60 ? 320 : Math.max(70, Math.round(20000 / n));
+    let iters = n <= 60 ? 320 : Math.max(60, Math.round(12000 / n));
     // A warm start (most nodes already placed) only settles new nodes instead of reshuffling.
     let temp = Math.max(W, H) / (opt.warm ? 40 : 7);
     if (opt.warm) iters = Math.round(iters / 2);
@@ -500,41 +508,47 @@ var ShoaCore = (function () {
       if (temp < 0.5) temp = 0.5;
     }
     // Overlap pass: each node is a box wide enough for its label (circle on top, label below).
-    const box = i => {
-      const w = Math.max(2 * nodes[i].r, nodes[i].w || 60);
-      return { l: P[i].x - w / 2, r: P[i].x + w / 2, t: P[i].y - nodes[i].r, b: P[i].y + nodes[i].r + 15 };
-    };
-    for (let pass = 0; pass < 120; pass++) {
+    const hw = nodes.map(d => Math.max(2 * d.r, d.w || 60) / 2);
+    const up = nodes.map(d => d.r);
+    const down = nodes.map(d => d.r + 15);
+    const isFixed = nodes.map(d => fixed.has(d.id));
+    const passes = n <= 60 ? 120 : Math.max(15, Math.round(4000 / n));
+    for (let pass = 0; pass < passes; pass++) {
       let moved = false;
       for (let i = 0; i < n; i++) {
+        const a = P[i];
         for (let j = i + 1; j < n; j++) {
-          const A = box(i);
-          const B = box(j);
-          const ox = Math.min(A.r, B.r) - Math.max(A.l, B.l) + 6;
-          const oy = Math.min(A.b, B.b) - Math.max(A.t, B.t) + 4;
-          if (ox <= 0 || oy <= 0) continue;
+          const b = P[j];
+          const ox = hw[i] + hw[j] + 6 - Math.abs(a.x - b.x);
+          if (ox <= 0) continue;
+          const oy = Math.min(a.y + down[i], b.y + down[j]) - Math.max(a.y - up[i], b.y - up[j]) + 4;
+          if (oy <= 0) continue;
           moved = true;
-          const pi = fixed.has(nodes[i].id);
-          const pj = fixed.has(nodes[j].id);
-          const share = pi && pj ? 0 : pi ? 1 : pj ? 0 : 0.5;
-          const shareJ = pi && pj ? 0 : 1 - share;
+          const pi = isFixed[i];
+          const pj = isFixed[j];
+          if (pi && pj) continue;
+          const share = pi ? 0 : pj ? 1 : 0.5;
+          const shareJ = 1 - share;
           // In the timeline the x position means the year, so separate vertically.
           if (opt.timeline || oy < ox) {
-            const sgn = P[j].y >= P[i].y ? 1 : -1;
-            P[i].y -= sgn * oy * share; P[j].y += sgn * oy * shareJ;
+            const sgn = b.y >= a.y ? 1 : -1;
+            a.y -= sgn * oy * share; b.y += sgn * oy * shareJ;
           } else {
-            const sgn = P[j].x >= P[i].x ? 1 : -1;
-            P[i].x -= sgn * ox * share; P[j].x += sgn * ox * shareJ;
+            const sgn = b.x >= a.x ? 1 : -1;
+            a.x -= sgn * ox * share; b.x += sgn * ox * shareJ;
           }
         }
       }
-      P.forEach((p, i) => {
-        if (fixed.has(nodes[i].id)) return;
+      for (let i = 0; i < n; i++) {
+        if (isFixed[i]) continue;
+        const p = P[i];
         p.x = Math.max(pad + x0, Math.min(W - pad, p.x));
         p.y = Math.max(pad - 14, Math.min(H - pad + 6, p.y));
-      });
+      }
       if (!moved) break;
     }
+    lastSig = sig;
+    lastUnlinked = x0;
     return {
       positions: P.map(p => ({ x: p.x, y: p.y })),
       years: { y0, y1, xOfYear },
