@@ -1,0 +1,43 @@
+name: Test and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - name: Build XPI
+        id: build
+        run: |
+          python3 build.py
+          echo "version=$(python3 -c "import json;print(json.load(open('manifest.json'))['version'])")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xpi
+          path: dist/*.xpi
+      - name: Publish release for a new version
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.build.outputs.version }}
+        run: |
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "Release v$V already exists. Bump the version in manifest.json and updates.json to publish a new one."
+          else
+            gh release create "v$V" "dist/Zotero-paper-annotation-SHO-$V.xpi" "dist/Zotero-paper-annotation-SHO.xpi" \
+              --title "v$V" \
+              --notes "Install in Zotero: Tools → Plugins → gear icon → Install Plugin From File… and choose the .xpi."
+          fi
