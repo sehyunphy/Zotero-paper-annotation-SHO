@@ -257,12 +257,18 @@ var ShoaCore = (function () {
     'ins': 'INS', 'neutron scattering': 'Neutron', 'nmr': 'NMR', 'musr': 'μSR', 'μsr': 'μSR',
     'mbe': 'MBE', 'molecular beam epitaxy': 'MBE', 'tem': 'TEM', 'stem': 'STEM', 'leed': 'LEED',
     'rheed': 'RHEED', 'transport': 'Transport', 'magnetotransport': 'Transport',
+    'time-resolved photoemission': 'Tr-PES', 'time-resolved photoemission spectroscopy': 'Tr-PES',
+    'tr optical spectroscopy': 'Optical pump-probe', 'time-resolved optical spectroscopy': 'Optical pump-probe',
+    'ultrafast optical spectroscopy': 'Optical pump-probe', 'time-resolved reflectivity': 'Optical pump-probe',
+    'mir optical probe': 'MIR', 'mid-infrared': 'MIR', 'mid-ir': 'MIR',
+    'scanning tunnelling microscopy': 'STM', 'scanning tunnelling spectroscopy': 'STS',
   };
   const MAT_ALIASES = {
     'bscco': 'Bi2212', 'bi-2212': 'Bi2212', 'bi2sr2cacu2o8': 'Bi2212', 'bi2sr2cacu2o8+δ': 'Bi2212',
     'bi2sr2cacu2o8+d': 'Bi2212', 'bi2sr2cacu2o8+x': 'Bi2212', 'bi-2201': 'Bi2201', 'bi2sr2cuo6': 'Bi2201',
     'bi-2223': 'Bi2223', 'yba2cu3o7': 'YBCO', 'yba2cu3o7-δ': 'YBCO', 'yba2cu3o6+x': 'YBCO', 'ybco': 'YBCO',
     'la2-xsrxcuo4': 'LSCO', 'lsco': 'LSCO', 'la2-xbaxcuo4': 'LBCO', 'lbco': 'LBCO',
+    'bi2sr2cuo6+δ': 'Bi2201', 'bi2sr2ca2cu3o10': 'Bi2223', 'hgba2ca2cu3o8': 'Hg1223', 'bslco': 'BSLCO',
   };
   function canonical(list, vocab, aliases) {
     const byLower = new Map();
@@ -283,6 +289,82 @@ var ShoaCore = (function () {
     const chem = parts.filter(p => /[A-Za-z]/.test(p) && /\d/.test(p) && !/^(OP|UD|OD|x)\d/i.test(p));
     if (chem.length) return chem.sort((a, b) => b.length - a.length)[0].toLowerCase();
     return (parts[0] || '').toLowerCase();
+  }
+
+  // ------------------------------------------------- free detection (no AI)
+  // Techniques and materials found in the title, abstract and folder names, used until
+  // the AI or the user fills the fields in.
+  const ELEMENTS = new Set(('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As ' +
+    'Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf ' +
+    'Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu').split(' '));
+  const NOT_SAMPLES = new Set(['cuo2', 'sio2', 'h2o', 'co2', 'o2', 'n2', 'al2o3', 'he3', 'he4', 'h2']);
+  const DETECT_SKIP = new Set(['transport', 'magnetotransport']);
+  const escRe = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const isAcronym = v => v === v.toUpperCase() && /[A-Z]/.test(v);
+  /** "Bi2Sr2CaCu2O8+δ", "CsV3Sb5", "1T-TaS2", "Bi2212", "FeSe" → sample name, or '' */
+  function formulaOf(word) {
+    const w = String(word || '').replace(/[.,:;!?]+$/, '');
+    const core = w.replace(/^\d[A-Za-z]-/, '').replace(/[+\-]?[δxyd]$/i, m => (/^[+\-]/.test(m) ? '' : m)).replace(/[+\-]$/, '');
+    if (!/^(?:[A-Z][a-z]?(?:\d+(?:\.\d+)?)?)+$/.test(core)) return '';
+    const els = core.match(/[A-Z][a-z]?/g) || [];
+    if (!els.every(e => ELEMENTS.has(e))) return '';
+    const digits = (core.match(/\d/g) || []).length;
+    if (els.length === 1 && digits < 3) return '';          // keeps Bi2212, Hg1223; drops "In", "B1"
+    if (!digits && !/[a-z]/.test(core)) return '';          // drops acronyms such as "SC", "BCS"
+    if (NOT_SAMPLES.has(core.toLowerCase())) return '';
+    const prefix = (w.match(/^\d[A-Za-z]-/) || [''])[0];
+    return MAT_ALIASES[core.toLowerCase()] || prefix + core;
+  }
+  const matcherCache = new Map();
+  function matchers(vocab, aliases, kind) {
+    const key = kind + '|' + (vocab || []).join(',');
+    if (matcherCache.has(key)) return matcherCache.get(key);
+    const phrase = new Map();   // lowercase pattern → canonical (case-insensitive)
+    const acro = new Map();     // UPPERCASE pattern → canonical (case-sensitive, so "stem from" is not STEM)
+    const add = (pat, canon) => {
+      if (!pat || DETECT_SKIP.has(pat)) return;
+      if (kind === 'tech' && isAcronym(canon) && !/[\s-]/.test(pat)) acro.set(pat.toUpperCase(), canon);
+      else phrase.set(pat, canon);
+    };
+    for (const [k, v] of Object.entries(aliases)) add(k, v);
+    for (const v of vocab || []) {
+      const l = String(v).toLowerCase();
+      add(l, v);
+      if (kind === 'mat') { const b = materialBase(v); if (b && b !== l) add(b, String(v).split(/[-\s_(]+/).find(p => p.toLowerCase() === b) || v); }
+    }
+    const build = (m, flags) => m.size ? new RegExp('(?:^|[^a-z0-9])(' + Array.from(m.keys()).sort((a, b) => b.length - a.length).map(escRe).join('|') + ')(?=[^a-z0-9]|$)', flags) : null;
+    const out = { phrase, acro, rePhrase: build(phrase, 'gi'), reAcro: acro.size ? new RegExp('(?:^|[^A-Za-z0-9])(' + Array.from(acro.keys()).sort((a, b) => b.length - a.length).map(escRe).join('|') + ')(?=[^A-Za-z0-9]|$)', 'g') : null };
+    matcherCache.set(key, out);
+    return out;
+  }
+  function scan(text, m) {
+    const found = [];
+    const t = String(text || '').replace(/[\u2010-\u2015\u2212]/g, '-');
+    let x;
+    if (m.rePhrase) { m.rePhrase.lastIndex = 0; while ((x = m.rePhrase.exec(t))) found.push(m.phrase.get(x[1].toLowerCase())); }
+    if (m.reAcro) { m.reAcro.lastIndex = 0; while ((x = m.reAcro.exec(t))) found.push(m.acro.get(x[1])); }
+    return found.filter(Boolean);
+  }
+  /** Drop "ARPES" when "Tr-ARPES" is there, "UED" when "MeV-UED" is there, and so on. */
+  function dropSubsumed(list) {
+    const lower = list.map(v => v.toLowerCase());
+    return list.filter((v, i) => !lower.some((o, j) => j !== i && (o.endsWith('-' + lower[i]) || (o === 'tr-arpes' && lower[i] === 'tr-pes'))));
+  }
+  /**
+   * ctx: {title, abstract, folders: [names]}   vocab: {techniques, materials}
+   * → {techniques: [...], materials: [...]}
+   */
+  function detectTerms(ctx, vocab) {
+    const v = vocab || {};
+    const tm = matchers(v.techniques, TECH_ALIASES, 'tech');
+    const mm = matchers(v.materials, MAT_ALIASES, 'mat');
+    const folders = (ctx.folders || []).map(String);
+    const text = [ctx.title || '', ctx.abstract || ''].join('\n');
+    const techniques = dropSubsumed(uniq(scan(folders.join('\n'), tm).concat(scan(text, tm))));
+    const words = s => String(s || '').split(/[\s,;:()[\]/]+/).filter(Boolean);
+    const fromFormula = folders.concat([ctx.title || '']).flatMap(words).map(formulaOf).filter(Boolean);
+    const materials = uniq(scan(folders.join('\n') + '\n' + text, mm).concat(fromFormula));
+    return { techniques: techniques.slice(0, 6), materials: canonicalMaterials(materials, v.materials).slice(0, 6) };
   }
 
   function excerpt(text, limit) {
@@ -340,6 +422,7 @@ var ShoaCore = (function () {
       'Authors (in order): ' + (ctx.authors || ''),
       ctx.corresponding ? 'Corresponding author(s) per OpenAlex: ' + ctx.corresponding : '',
       ctx.institutions ? 'Institutions: ' + ctx.institutions : '',
+      ctx.folders ? 'Where the researcher filed it (library folders, often material or technique): ' + ctx.folders : '',
       '',
       'Abstract: ' + (ctx.abstract || '(none)'),
       '',
@@ -570,7 +653,7 @@ var ShoaCore = (function () {
     isScholarCaptcha, parseScholar, pickScholar, scholarURL,
     parseDate, ageYears, citesPerYear, composite,
     TECH_ALIASES, MAT_ALIASES, canonicalTechniques, canonicalMaterials, materialBase,
-    excerpt, buildPrompt, parseAIJSON,
+    excerpt, buildPrompt, parseAIJSON, detectTerms, formulaOf,
     rampColor, categoryColor, radiusFor, hashStr, PALETTE,
     layout, fmtCount, pad6,
   };

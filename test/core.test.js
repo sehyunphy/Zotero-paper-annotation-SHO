@@ -96,6 +96,23 @@ t('AI JSON parsing', () => {
   assert.ok(p.user.includes('Bi2212-OP94') && p.user.includes('Tr-ARPES') && p.user.includes('cuprates') && p.system.includes('JSON'));
 });
 
+t('free detection of techniques and materials', () => {
+  const V = { techniques: ['Tr-ARPES', 'ARPES', 'Raman', 'STM', 'STS', 'MeV-UED', 'UED'], materials: ['Bi2212-OP94', 'Y-Bi2212-UD80', 'CsV3Sb5'] };
+  const a = C.detectTerms({ title: 'Gap dynamics in Bi<sub>2</sub>Sr<sub>2</sub>CaCu<sub>2</sub>O<sub>8+δ</sub>', abstract: 'We use trARPES.', folders: ['2. Cuprate SC', 'Bi2212', 'TrARPES'] }, V);
+  assert.deepStrictEqual(Array.from(a.techniques), ['Tr-ARPES']);
+  assert.deepStrictEqual(Array.from(a.materials), ['Bi2212']);
+  const b = C.detectTerms({ title: 'Lattice dynamics', abstract: 'MeV ultrafast electron diffraction and time-resolved ARPES. Differences stem from STM tips.', folders: [] }, V);
+  assert.deepStrictEqual(Array.from(b.techniques), ['MeV-UED', 'Tr-ARPES', 'STM']); // no ARPES/UED duplicates, no STEM from "stem"
+  const c = C.detectTerms({ title: 'BCS theory of SC in 1T-TaS2', abstract: '', folders: ['B1g', 'MgB2', 'Hg1223', 'FeSe/STO', 'Neutron Scattering', 'Kondo theory'] }, V);
+  assert.deepStrictEqual(Array.from(c.materials).sort(), ['1T-TaS2', 'FeSe', 'Hg1223', 'MgB2']);
+  assert.deepStrictEqual(Array.from(c.techniques), ['Neutron']);
+  assert.strictEqual(C.formulaOf('CsV3Sb5'), 'CsV3Sb5');
+  assert.strictEqual(C.formulaOf('ARPES'), '');
+  assert.strictEqual(C.formulaOf('In'), '');
+  assert.strictEqual(C.formulaOf('CuO2'), '');
+  assert.ok(C.buildPrompt({ title: 'T', folders: 'Bi2212 > TrARPES' }, {}).user.includes('Bi2212 > TrARPES'));
+});
+
 t('excerpt keeps head and PI clues', () => {
   const body = 'Intro. '.repeat(3000) + ' Author contributions: Z.-X.S. supervised the project. ' + 'tail '.repeat(2000);
   const e = C.excerpt(body, 6000);
