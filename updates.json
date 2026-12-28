@@ -1,0 +1,18 @@
+{
+  "addons": {
+    "paper-annotation-sho@local.invalid": {
+      "updates": [
+        {
+          "version": "0.1.0",
+          "update_link": "https://github.com/sehyunphy/Zotero-paper-annotation-SHO/releases/download/v0.1.0/Zotero-paper-annotation-SHO-0.1.0.xpi",
+          "applications": {
+            "zotero": {
+              "strict_min_version": "7.0",
+              "strict_max_version": "10.*"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
