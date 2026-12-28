@@ -31,6 +31,16 @@
               "strict_max_version": "10.*"
             }
           }
+        },
+        {
+          "version": "0.1.3",
+          "update_link": "https://github.com/sehyunphy/Zotero-paper-annotation-SHO/releases/download/v0.1.3/Zotero-paper-annotation-SHO-0.1.3.xpi",
+          "applications": {
+            "zotero": {
+              "strict_min_version": "7.0",
+              "strict_max_version": "10.*"
+            }
+          }
         }
       ]
     }

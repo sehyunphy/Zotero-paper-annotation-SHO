@@ -20,6 +20,8 @@ const papers = [
   { id: 7, key: 'SMA15', title: 'Influence of optically quenched superconductivity on quasiparticle relaxation rates in Bi2Sr2CaCu2O8+δ', last: ['Smallwood', 'Lanzara'], date: '2015-10-06', pub: 'Physical Review B', doi: '10.1103/physrevb.92.161102', oa: 'W7', refs: ['W9'], cites: 25 },
   { id: 9, key: 'SMA14', title: 'Time- and momentum-resolved gap dynamics in Bi<sub>2</sub>Sr<sub>2</sub>CaCu<sub>2</sub>O<sub>8+δ</sub>', last: ['Smallwood', 'Lanzara'], date: '2014-03-24', pub: 'Physical Review B', doi: '10.1103/physrevb.89.115126', oa: 'W9', refs: [], cites: 60 },
 ];
+const collections = new Map([[1, { id: 1, name: 'Bi2212', parentID: false }], [2, { id: 2, name: 'TrARPES', parentID: 1 }], [3, { id: 3, name: 'Cavity', parentID: 1 }]]);
+const filedIn = { 1: [3], 2: [3], 3: [1], 4: [2], 5: [2], 6: [2], 7: [2], 9: [2], 12: [2] };
 class Item {
   constructor(o) { Object.assign(this, o); this.libraryID = 1; this.deleted = false; this.isFeedItem = false; }
   isRegularItem() { return !this.attachmentOf; }
@@ -31,6 +33,7 @@ class Item {
     return m[f];
   }
   getCreators() { return (this.last || []).map(l => ({ lastName: l, firstName: 'A.', creatorTypeID: 1 })); }
+  getCollections() { return filedIn[this.id] || []; }
   async getBestAttachment() { return this.attachmentOf ? null : items.get(this.id + 100); }
   get attachmentText() { return Promise.resolve('Full text of the paper. Bi2212-OP94 samples were grown by floating zone. Author contributions: A.L. supervised the project.'); }
 }
@@ -55,6 +58,7 @@ win.ZoteroPane = {
   getSortedItems: () => papers.map(p => items.get(p.id)).concat([items.get(101)]),
   getSelectedItems: () => selected,
   selectItem: async id => { selected = [items.get(id)]; },
+  getSelectedCollection: () => collections.get(1),
   itemsView: { tree: { invalidate: () => { invalidations++; } } },
 };
 win.Zotero_Tabs = { selectedID: 'tab1' };
@@ -76,6 +80,7 @@ const Zotero = {
   DataDirectory: { dir: tmp },
   Items: { get: id => items.get(id), getByLibraryAndKey: (l, k) => Array.from(items.values()).find(i => i.key === k) || false },
   CreatorTypes: { getName: () => 'author' },
+  Collections: { get: id => collections.get(id) },
   ItemTreeManager: {
     registerColumns: async o => { columns.push(o); return o.dataKey; },
     unregisterColumns: async k => { const i = columns.findIndex(c => c.dataKey === k); if (i >= 0) columns.splice(i, 1); },
@@ -187,6 +192,18 @@ let result9;
   const big = panel.nodes.find(x => x.id === 9).r; const small = panel.nodes.find(x => x.id === 3).r; assert.ok(big > small); ok('more citations draws a bigger circle');
   for (const mode of [['map.layout', 'timeline'], ['map.color', 'technique'], ['map.color', 'year'], ['map.size', 'score'], ['map.shared', true]]) { prefs.set('shoa.' + mode[0], mode[1]); panel.refresh(true); }
   assert.ok(shadow().querySelectorAll('.axis text').length > 3); ok('timeline, color, size and shared-material modes render');
+  prefs.set('shoa.map.layout', 'network'); prefs.set('shoa.map.shared', false);
+  prefs.set('shoa.map.color', 'folder'); panel.refresh(true);
+  const byFolder = new Map(panel.nodes.map(x => [x.id, x.color]));
+  assert.strictEqual(panel.nodes.find(x => x.id === 5).folder, 'TrARPES'); assert.strictEqual(panel.nodes.find(x => x.id === 1).folder, 'Cavity'); assert.strictEqual(panel.nodes.find(x => x.id === 3).folder, 'Bi2212');
+  assert.ok(byFolder.get(5) === byFolder.get(7) && byFolder.get(5) !== byFolder.get(1) && byFolder.get(1) !== byFolder.get(3));
+  assert.ok(/TrARPES/.test(shadow().querySelector('.legend').textContent) && /Cavity/.test(shadow().querySelector('.legend').textContent)); ok('Folder color: subfolders of the current folder get their own colors');
+  prefs.set('shoa.map.color', 'score'); panel.refresh(true);
+  assert.ok(panel.nodes.filter(x => x.m.score != null).every(x => x.color !== '#8f9bb3') && /Score 0/.test(shadow().querySelector('.legend').textContent)); ok('Score color works without AI');
+  prefs.set('shoa.map.color', 'technique'); panel.refresh(true);
+  const n5 = panel.nodes.find(x => x.id === 5);
+  assert.ok(n5.techniques.includes('Tr-ARPES') && n5.color !== '#8f9bb3'); ok('Technique color works without AI (detected: ' + n5.techniques.join(', ') + ')');
+  prefs.set('shoa.map.color', 'ai'); panel.refresh(true);
 
   // hover, click, drag, wheel
   const node = svg.querySelector('.node');
@@ -229,6 +246,8 @@ let result9;
   assert.strictEqual(cellOf('shoaScholar', items.get(9)).textContent, '101');
   assert.strictEqual(cellOf('shoaTechniques', items.get(9)).textContent, 'Tr-ARPES');
   assert.strictEqual(cellOf('shoaPI', items.get(3)).textContent, '+ PI');
+  const t5 = cellOf('shoaTechniques', items.get(5)); const m5 = cellOf('shoaMaterials', items.get(5));
+  assert.ok(t5.textContent.includes('Tr-ARPES') && /Found in the title/.test(t5.title) && m5.textContent === 'Bi2212'); ok('detected techniques/materials show in the columns: ' + t5.textContent + ' / ' + m5.textContent);
   assert.strictEqual(col('shoaReading').dataProvider(items.get(101), 'x'), '', 'attachments get empty cells');
   const keys = regular.map(it => col('shoaScholar').dataProvider(it)).sort(); assert.ok(keys[keys.length - 1].startsWith('0000101')); ok('all columns render; numeric sort keys');
 

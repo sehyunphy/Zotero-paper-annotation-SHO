@@ -28,7 +28,7 @@ var ShoaApp = (function () {
     'panel.height': 300,
     'map.layout': 'network',
     'map.size': 'cites',
-    'map.color': 'ai',
+    'map.color': 'score',
     'map.shared': false,
   };
   const DEFAULT_MODEL = { anthropic: 'claude-sonnet-5-6', openai: 'gpt-5-mini', gemini: 'gemini-2.5-flash', custom: 'llama3.1' };
@@ -168,6 +168,61 @@ var ShoaApp = (function () {
     if (rec.user && rec.user[f] !== undefined) return rec.user[f];
     const auto = rec.auto && rec.auto[f];
     return auto !== undefined ? auto : (f === 'pi' ? '' : []);
+  }
+  // Folders (collections) an item is filed in, and free detection of techniques/materials.
+  function collectionsOf(item) {
+    try { return (item.getCollections() || []).map(id => Zotero.Collections.get(id)).filter(Boolean); } catch (e) { return []; }
+  }
+  function parentOf(c) {
+    try { return c && c.parentID ? Zotero.Collections.get(c.parentID) || null : null; } catch (e) { return null; }
+  }
+  function folderPaths(item) {
+    return collectionsOf(item).map(c => {
+      const path = [];
+      for (let x = c, guard = 0; x && guard < 30; x = parentOf(x), guard++) path.unshift(x.name);
+      return path;
+    });
+  }
+  const detectCache = new Map();
+  function detected(item) {
+    let cols = '';
+    try { cols = (item.getCollections() || []).join(','); } catch (e) { /* ignore */ }
+    const k = (item.dateModified || '') + '|' + cols + '|' + C.hashStr(String(pref('vocab.techniques')) + '|' + String(pref('vocab.materials')));
+    const hit = detectCache.get(item.id);
+    if (hit && hit.k === k) return hit.v;
+    const v = C.detectTerms({
+      title: C.plainTitle(field(item, 'title')),
+      abstract: field(item, 'abstractNote').slice(0, 3000),
+      folders: C.uniq([].concat.apply([], folderPaths(item))),
+    }, { techniques: vocab('techniques'), materials: vocab('materials') });
+    detectCache.set(item.id, { k, v });
+    return v;
+  }
+  /** Materials or techniques to show: yours, then the AI's, then ones detected for free. */
+  function terms(item, rec, f) {
+    const v = valueOf(rec, f);
+    if (v.length || (rec && rec.user && rec.user[f] !== undefined)) return { list: v, detected: false };
+    const d = (item && detected(item)[f]) || [];
+    return { list: d, detected: d.length > 0 };
+  }
+  const DETECTED_NOTE = 'Found in the title, abstract and folder names. Run the AI or edit to confirm.';
+  /** For coloring by folder: the subfolder of the current folder that a paper sits in. */
+  function folderLabel(item, cur) {
+    const cols = collectionsOf(item);
+    if (!cols.length) return 'Unfiled';
+    let direct = false;
+    for (const c0 of cols) {
+      let c = c0;
+      let child = null;
+      for (let guard = 0; c && guard < 30; guard++) {
+        if (cur && c.id === cur.id) break;
+        child = c;
+        c = parentOf(c);
+      }
+      if (cur && c && c.id === cur.id) { if (child) return child.name; direct = true; }
+      if (!cur && child) return child.name;
+    }
+    return direct ? cur.name : cols[0].name;
   }
   function sourceLabel(rec, f) {
     if (rec && rec.user && rec.user[f] !== undefined) return 'Edited by you';
@@ -373,25 +428,25 @@ var ShoaApp = (function () {
     },
     {
       key: 'shoaMaterials', label: 'Materials', edit: 'materials',
-      sort: m => valueOf(m.rec, 'materials').join(', ').toLowerCase(),
+      sort: (m, item) => terms(item, m.rec, 'materials').list.join(', ').toLowerCase(),
       paint(cell, item, m, doc) {
-        const v = valueOf(m.rec, 'materials');
-        const s = inner(doc, cell);
-        if (!v.length) { s.append(h(doc, 'span', { text: '+ Material', style: MUTED })); return; }
-        for (const x of v) s.append(chip(doc, x));
-        cell.title = v.join(', ') + '\n' + sourceLabel(m.rec, 'materials') + '\nClick a selected row to edit.';
+        const t = terms(item, m.rec, 'materials');
+        const s = inner(doc, cell, t.detected ? 'font-style:italic;' : '');
+        if (!t.list.length) { s.append(h(doc, 'span', { text: '+ Material', style: MUTED })); return; }
+        for (const x of t.list) { const c = chip(doc, x); if (t.detected) c.style.opacity = '.7'; s.append(c); }
+        cell.title = t.list.join(', ') + '\n' + (t.detected ? DETECTED_NOTE : sourceLabel(m.rec, 'materials')) + '\nClick a selected row to edit.';
       },
     },
     {
       key: 'shoaTechniques', label: 'Techniques', edit: 'techniques',
-      sort: m => valueOf(m.rec, 'techniques').join(', ').toLowerCase(),
+      sort: (m, item) => terms(item, m.rec, 'techniques').list.join(', ').toLowerCase(),
       paint(cell, item, m, doc) {
-        const v = valueOf(m.rec, 'techniques');
-        const s = inner(doc, cell);
-        if (!v.length) { s.append(h(doc, 'span', { text: '+ Technique', style: MUTED })); return; }
+        const t = terms(item, m.rec, 'techniques');
+        const s = inner(doc, cell, t.detected ? 'font-style:italic;' : '');
+        if (!t.list.length) { s.append(h(doc, 'span', { text: '+ Technique', style: MUTED })); return; }
         const order = techOrder();
-        for (const x of v) s.append(chip(doc, x, C.categoryColor(x, order)));
-        cell.title = v.join(', ') + '\n' + sourceLabel(m.rec, 'techniques') + '\nClick a selected row to edit.';
+        for (const x of t.list) { const c = chip(doc, x, C.categoryColor(x, order)); if (t.detected) c.style.opacity = '.7'; s.append(c); }
+        cell.title = t.list.join(', ') + '\n' + (t.detected ? DETECTED_NOTE : sourceLabel(m.rec, 'techniques')) + '\nClick a selected row to edit.';
       },
     },
     {
@@ -790,6 +845,7 @@ var ShoaApp = (function () {
         authors: auths.slice(0, 40).map(a => (a.first ? a.first + ' ' : '') + a.last).join(', ') + (auths.length > 40 ? ', …, ' + auths[auths.length - 1].last : ''),
         corresponding: rec.oa && rec.oa.corresponding ? rec.oa.corresponding.join(', ') : '',
         institutions: rec.oa && rec.oa.institutions ? rec.oa.institutions.join('; ') : '',
+        folders: folderPaths(item).map(p => p.join(' > ')).join('; '),
         abstract: field(item, 'abstractNote').slice(0, 4000),
         fulltext: text ? C.excerpt(text, 14000) : '',
       };
@@ -1012,7 +1068,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}`;
       let first;
       const isList = f === 'materials' || f === 'techniques';
       if (isList) {
-        let list = valueOf(rec, f).slice();
+        let list = terms(item, rec, f).list.slice();
         const box = h(doc, 'div', { class: 'box' });
         const input = h(doc, 'input', { type: 'text', placeholder: f === 'materials' ? 'e.g. Bi2212-OP94' : 'e.g. Tr-ARPES', 'aria-label': 'Add ' + f });
         const sugg = h(doc, 'div', { class: 'sugg' });
@@ -1027,7 +1083,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}`;
           const q = input.value.trim().toLowerCase();
           const have = new Set(list.map(v => v.toLowerCase()));
           const ai = (rec.auto && rec.auto[f]) || [];
-          const pool = C.uniq(ai.concat(vocab(f)));
+          const pool = C.uniq(ai.concat(detected(item)[f] || [], vocab(f)));
           sugg.replaceChildren();
           pool.filter(v => !have.has(v.toLowerCase()) && (!q || v.toLowerCase().includes(q))).slice(0, 14).forEach(v => {
             const b = h(doc, 'button', { text: v, title: ai.includes(v) ? 'Suggested by AI' : 'From your list' });
@@ -1161,7 +1217,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}`;
 *{box-sizing:border-box}
 .wrap{display:flex;flex-direction:column;height:100%;background:var(--bg);border-top:1px solid var(--line);position:relative}
 .grip{position:absolute;top:-4px;left:0;right:0;height:8px;cursor:ns-resize;z-index:3}
-.bar{display:flex;align-items:center;gap:10px;padding:5px 10px;border-bottom:1px solid var(--line);flex-wrap:wrap;min-height:34px}
+.bar{display:flex;align-items:center;gap:8px;padding:5px 10px;border-bottom:1px solid var(--line);flex-wrap:wrap;min-height:34px}
 .title{display:flex;align-items:baseline;gap:8px;margin-right:4px}
 .title b{font-size:13px;font-weight:600}
 .stats{color:var(--muted);font-variant-numeric:tabular-nums}
@@ -1172,7 +1228,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}`;
 .seg button[aria-pressed=true]{color:var(--fg);background:color-mix(in srgb,var(--accent) 18%,transparent)}
 .seg button:hover{color:var(--fg)}
 label.check{display:inline-flex;align-items:center;gap:5px;color:var(--muted);cursor:pointer}
-.status{color:var(--muted);flex:1;min-width:120px;display:flex;gap:6px;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status{color:var(--muted);flex:1;min-width:40px;display:flex;gap:6px;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .status.warn{color:#d9822b}
 .btn{font:inherit;color:var(--fg);background:transparent;border:1px solid var(--line);border-radius:5px;padding:3px 9px;cursor:pointer;white-space:nowrap}
 .btn:hover{background:color-mix(in srgb,var(--fg) 8%,transparent)}
@@ -1218,6 +1274,7 @@ svg.focus .node.hl .lbl{fill:var(--fg)}
 .chips{display:flex;flex-wrap:wrap;gap:4px}
 .chips span{padding:1px 6px;border-radius:3px;background:color-mix(in srgb,var(--fg) 11%,transparent)}
 .chips .empty-v{background:none;color:var(--faint);padding:1px 0}
+.chips.auto span{font-style:italic;opacity:.75}
 .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 6px;margin-top:4px}
 .metrics div b{display:block;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
 .metrics div span{color:var(--muted);font-size:11px}
@@ -1280,7 +1337,7 @@ svg.focus .node.hl .lbl{fill:var(--fg)}
       bar.append(h(doc, 'div', { class: 'title' }, h(doc, 'b', { text: 'Paper map' }), this.stats));
       bar.append(this.seg('Layout', 'map.layout', [['network', 'Network'], ['timeline', 'Timeline']]));
       bar.append(this.seg('Size', 'map.size', [['cites', 'Citations'], ['score', 'Score']]));
-      bar.append(this.seg('Color', 'map.color', [['ai', 'AI rating'], ['technique', 'Technique'], ['year', 'Year']]));
+      bar.append(this.seg('Color', 'map.color', [['score', 'Score'], ['ai', 'AI'], ['technique', 'Technique'], ['folder', 'Folder'], ['year', 'Year']]));
       const shared = h(doc, 'input', { type: 'checkbox' });
       shared.checked = !!pref('map.shared');
       shared.addEventListener('change', () => { setPref('map.shared', shared.checked); this.refresh(true); });
@@ -1410,17 +1467,20 @@ svg.focus .node.hl .lbl{fill:var(--fg)}
       const sizeBy = pref('map.size');
       const colorBy = pref('map.color');
       const order = techOrder();
+      let cur = null;
+      try { cur = zp.getSelectedCollection() || null; } catch (e) { cur = null; }
       const nodes = items.map(item => {
         const m = metrics(item);
         const rec = m.rec;
-        const techniques = valueOf(rec, 'techniques');
+        const techniques = terms(item, rec, 'techniques').list;
         return {
           id: item.id, item, m, rec,
           label: shortLabel(item, rec),
           year: yearOf(item),
           oaID: rec.oa && rec.oa.id,
           refs: new Set((rec.oa && rec.oa.refs) || []),
-          techniques, materials: valueOf(rec, 'materials'),
+          techniques, materials: terms(item, rec, 'materials').list,
+          folder: colorBy === 'folder' ? folderLabel(item, cur) : '',
           r: sizeBy === 'score' ? (m.score == null ? 5 : 5 + (m.score / 100) * 22) : C.radiusFor(m.cites),
           w: shortLabel(item, rec).length * 5.6 + 8,
           color: null, tech: techniques[0] || null,
@@ -1429,8 +1489,18 @@ svg.focus .node.hl .lbl{fill:var(--fg)}
       const years = nodes.map(n => n.year).filter(Boolean);
       const ymin = years.length ? Math.min.apply(null, years) : 0;
       const ymax = years.length ? Math.max.apply(null, years) : 1;
+      // Folders get colors in order of size, so the biggest subfolders get the most distinct ones.
+      const folderOrder = new Map();
+      if (colorBy === 'folder') {
+        const counts = new Map();
+        for (const n of nodes) counts.set(n.folder, (counts.get(n.folder) || 0) + 1);
+        Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).forEach(([f], i) => folderOrder.set(f, i));
+      }
+      this.folderOrder = folderOrder;
       for (const n of nodes) {
         if (colorBy === 'technique') n.color = C.categoryColor(n.tech, order);
+        else if (colorBy === 'folder') n.color = C.categoryColor(n.folder, folderOrder);
+        else if (colorBy === 'score') n.color = n.m.score != null ? C.rampColor(n.m.score / 100) : '#8f9bb3';
         else if (colorBy === 'year') n.color = n.year ? C.rampColor(ymax > ymin ? (n.year - ymin) / (ymax - ymin) : 1) : '#8f9bb3';
         else n.color = n.m.ai != null ? C.rampColor((n.m.ai - 1) / 9) : '#8f9bb3';
       }
@@ -1506,7 +1576,21 @@ svg.focus .node.hl .lbl{fill:var(--fg)}
       L.append(h(doc, 'span', { text: (pref('map.size') === 'score' ? 'Circle size: score' : 'Circle size: citations') }));
       L.append(h(doc, 'span', { text: 'Arrow: cites' }));
       const ramp = 'linear-gradient(90deg,' + [0, 0.2, 0.4, 0.6, 0.8, 1].map(C.rampColor).join(',') + ')';
-      if (colorBy === 'ai') L.append(h(doc, 'span', null, 'AI rating 1', h(doc, 'span', { class: 'ramp', style: 'background:' + ramp }), '10', h(doc, 'span', { class: 'dot', style: 'background:#8f9bb3;margin-left:10px' }), 'not rated'));
+      const noData = text => L.append(h(doc, 'span', { text, style: 'color:var(--fg)' }));
+      if (colorBy === 'score') {
+        L.append(h(doc, 'span', null, 'Score 0', h(doc, 'span', { class: 'ramp', style: 'background:' + ramp }), '100', h(doc, 'span', { class: 'dot', style: 'background:#8f9bb3;margin-left:10px' }), 'no data'));
+        if (this.nodes.length && !this.nodes.some(n => n.m.score != null)) noData('Scores appear once citation counts load. Click Update citations.');
+      }
+      if (colorBy === 'ai') {
+        L.append(h(doc, 'span', null, 'AI rating 1', h(doc, 'span', { class: 'ramp', style: 'background:' + ramp }), '10', h(doc, 'span', { class: 'dot', style: 'background:#8f9bb3;margin-left:10px' }), 'not rated'));
+        if (this.nodes.length && !this.nodes.some(n => n.m.ai != null)) noData('No AI ratings yet. Select papers and click Analyze with AI.');
+      }
+      if (colorBy === 'folder') {
+        const groups = Array.from(this.folderOrder.keys());
+        for (const f of groups.slice(0, 8)) L.append(h(doc, 'span', null, h(doc, 'span', { class: 'dot', style: 'background:' + C.categoryColor(f, this.folderOrder) }), f));
+        if (groups.length > 8) L.append(h(doc, 'span', { text: '+' + (groups.length - 8) + ' more' }));
+        if (groups.length === 1 && this.nodes.length > 1) noData('All in one folder. Turn on View \u2192 Show Items from Subcollections and pick a parent folder.');
+      }
       if (colorBy === 'year' && ymin) L.append(h(doc, 'span', null, String(ymin), h(doc, 'span', { class: 'ramp', style: 'background:' + ramp }), String(ymax)));
       if (colorBy === 'technique') {
         const seen = C.uniq(this.nodes.map(n => n.tech).filter(Boolean)).slice(0, 8);
@@ -1832,8 +1916,10 @@ svg.focus .node.hl .lbl{fill:var(--fg)}
       const pi = valueOf(rec, 'pi');
       fieldRow('pi', 'PI', h(doc, 'div', { class: 'chips' }, pi ? h(doc, 'span', { text: pi }) : h(doc, 'span', { class: 'empty-v', text: 'Not set' })));
       for (const [f, label] of [['materials', 'Materials'], ['techniques', 'Techniques']]) {
-        const v = valueOf(rec, f);
-        fieldRow(f, label, h(doc, 'div', { class: 'chips' }, v.length ? v.map(x => h(doc, 'span', { text: x })) : h(doc, 'span', { class: 'empty-v', text: 'Not set' })));
+        const t = terms(item, rec, f);
+        const chips = h(doc, 'div', { class: 'chips' + (t.detected ? ' auto' : ''), title: t.detected ? DETECTED_NOTE : '' },
+          t.list.length ? t.list.map(x => h(doc, 'span', { text: x })) : h(doc, 'span', { class: 'empty-v', text: 'Not set' }));
+        fieldRow(f, label + (t.detected ? ' (detected)' : ''), chips);
       }
       if (rec.ai) {
         const a = rec.ai;
