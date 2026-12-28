@@ -19,8 +19,8 @@
 | **GS cites** | Google Scholar citation count, looked up when you add a paper. Grey italic numbers are from OpenAlex while Scholar is pending | Double-click to open the "Cited by" list |
 | **Cites/yr** | Citations per year since publication | — |
 | **PI** | Principal investigator, e.g. `Lanzara (UC Berkeley)`. Italic means a guess from the corresponding author | Click the cell of a selected row |
-| **Materials** | e.g. `Bi2212-OP94`, `Y-Bi2212-UD80`, `CsV3Sb5`, `LuNb6Sn6` | Click the cell of a selected row |
-| **Techniques** | e.g. `Tr-ARPES`, `MeV-UED`, `Raman`, `STM`, `STS`, `XPS`, `XPP`, `EDX` | Click the cell of a selected row |
+| **Materials** | e.g. `Bi2212-OP94`, `Y-Bi2212-UD80`, `CsV3Sb5`, `LuNb6Sn6`. Italic means found for free in the title, abstract or folder names, before the AI runs | Click the cell of a selected row |
+| **Techniques** | e.g. `Tr-ARPES`, `MeV-UED`, `Raman`, `STM`, `STS`, `XPS`, `XPP`, `EDX`. Italic as above | Click the cell of a selected row |
 | **IF\*** | Journal 2-year mean citedness from OpenAlex, an open stand-in for the impact factor | Enter the official impact factor |
 | **AI rating** | Importance from 1 to 10, judged for the field and for your research focus | Enter your own rating |
 | **Score** | A 0–100 composite of the four measures above (see below) | — |
@@ -28,7 +28,7 @@
 **A paper map under the item list.** Each circle is a paper in the current collection, sized by citations and labelled with first author, journal and year. An arrow means one paper cites the other. Papers with no links to the rest sit in a column on the left.
 
 - *Network* or *Timeline* layout (timeline places papers by year).
-- Color by AI rating, technique or year. Size by citations or score.
+- Color by score, AI rating, technique, folder or year. Size by citations or score. *Folder* colors papers by the subfolder they come from; turn on **View → Show Items from Subcollections** and pick a parent folder to see several at once.
 - *Shared materials* draws dashed lines between papers on the same compound.
 - Hover to highlight a paper's links. Click to select it in Zotero, double-click to open its PDF, drag to rearrange, scroll to zoom, double-click empty space to fit.
 - The sidebar shows the selected paper's reading progress, all measures, and editable PI, materials and techniques.

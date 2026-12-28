@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Zotero-paper-annotation-SHO",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Reading-progress bookmarks, Google Scholar citations, PI/material/technique annotation with AI, importance scores and a citation map under the item list.",
   "author": "Sehyun Oh",
   "homepage_url": "https://github.com/sehyunphy/Zotero-paper-annotation-SHO",
